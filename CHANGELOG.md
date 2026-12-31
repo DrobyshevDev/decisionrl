@@ -19,6 +19,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the freeze semantics of Stable-Baselines3's `VecNormalize`.
 
 ### Fixed
+- `export_torchscript` raised `AttributeError: module 'torch.jit' has no attribute 'trace'`
+  on PyTorch 2.16, which removed TorchScript tracing. `torch>=1.13` has no upper bound, so
+  CI installs whatever is current and this broke every pull request in the repository —
+  unnoticed for six weeks, because CI had not run on the default branch since 17 November.
+  The export now works unchanged wherever torch still has tracing and raises a message
+  naming `export_onnx` where it does not. ONNX is the primary path and is unaffected. The
+  bound is left open on purpose: capping torch would close the door on current PyTorch for
+  every user to keep one of two export formats.
 - `BC` and `GAIL` raised on any machine with a GPU. Both take `device="auto"`, which puts
   the network on CUDA when there is one, while `TransitionDataset` defaults to `"cpu"` and
   `collect_expert_dataset` never passes anything else — so the documented way of using them
