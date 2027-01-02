@@ -24,6 +24,17 @@ from ..networks.policies import (
 
 __all__ = ["build_policy_module", "export_onnx", "export_torchscript", "export_json", "OnnxPolicy"]
 
+#: Whether this PyTorch still has TorchScript tracing.
+#:
+#: 2.16 removed `torch.jit.trace`. `export_torchscript` is documented as the
+#: "TorchScript alternative" to `export_onnx`, so it keeps working wherever
+#: torch still has it and says what to use instead where it does not. Before
+#: this it raised `AttributeError: module 'torch.jit' has no attribute 'trace'`
+#: from inside torch -- which is also what turned every pull request in this
+#: repository red, because `torch>=1.13` has no upper bound and CI installs
+#: whatever is current.
+HAS_TORCHSCRIPT = hasattr(torch.jit, "trace")
+
 
 class _CategoricalPolicy(nn.Module):
     def __init__(self, actor: CategoricalActor) -> None:
@@ -178,7 +189,18 @@ def export_json(agent, path: str) -> str:
 
 
 def export_torchscript(agent, path: str) -> str:
-    """Export the deterministic policy to ``path`` (TorchScript) + metadata."""
+    """Export the deterministic policy to ``path`` (TorchScript) + metadata.
+
+    Raises ``RuntimeError`` on PyTorch 2.16 and later, which removed TorchScript
+    tracing. ``export_onnx`` is the primary export path here and is unaffected.
+    """
+    if not HAS_TORCHSCRIPT:
+        raise RuntimeError(
+            f"PyTorch {torch.__version__} has no torch.jit.trace: TorchScript "
+            "tracing was removed in 2.16. Use export_onnx(agent, path), which is "
+            "the primary export path here and needs no torch at serving time, or "
+            "install torch<2.16 if you specifically need a .pt file."
+        )
     module, meta = build_policy_module(agent)
     device = next(module.parameters()).device
     dummy = torch.zeros(1, meta["obs_dim"], dtype=torch.float32, device=device)
