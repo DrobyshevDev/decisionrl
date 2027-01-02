@@ -19,11 +19,17 @@ from decisionrl.serving import export_onnx, export_torchscript, OnnxPolicy
 
 agent = PPO(CartPole(), seed=0).learn(50_000)
 export_onnx(agent, "policy.onnx")          # writes policy.onnx + policy.onnx.json
-export_torchscript(agent, "policy.pt")     # TorchScript alternative
+export_torchscript(agent, "policy.pt")     # TorchScript alternative, torch < 2.16
 
 policy = OnnxPolicy("policy.onnx")         # inference with onnxruntime only
 action = policy.predict(obs)
 ```
+
+PyTorch 2.16 removed TorchScript tracing, so `export_torchscript` raises there and
+names `export_onnx` instead. ONNX is the primary path and is unaffected: it needs no
+torch at serving time, which is most of why it is the primary one. `torch>=1.13` is
+left without an upper bound on purpose — capping it would close the door on current
+PyTorch for every user, to keep one of two export formats working.
 
 The exporter freezes the **deterministic** policy (argmax for discrete agents; the
 squashed/clamped mean for continuous ones). Supported agents: PPO, A2C, GRPO, SAC,
