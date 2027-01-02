@@ -14,7 +14,7 @@ name: Dependabot auto-merge
 # dependabot.yml ignores them, because a bump there is a claim about the
 # published benchmark numbers rather than a routine update.
 
-on: pull_request_target
+on: pull_request
 
 permissions:
   contents: read
@@ -33,8 +33,18 @@ jobs:
       pull-requests: write
     steps:
       # Reads the update metadata from the PR that Dependabot opened. Nothing
-      # from the branch is checked out or executed, which is what makes
-      # pull_request_target safe to use here.
+      # from the branch is checked out or executed, which is why `pull_request`
+      # costs nothing here: the reason to reach for `pull_request_target` is to
+      # run trusted code against an untrusted branch, and this job runs no code
+      # from the branch at all.
+      #
+      # It used to be `pull_request_target`, and GitHub now blocks that event in
+      # public repositories by default -- the run never starts, it reports
+      # `startup_failure`, and no step of this file is reached. GitHub's own
+      # documented Dependabot auto-merge example uses `pull_request` with
+      # exactly the permissions declared above, and workflows triggered by
+      # Dependabot get a read-only token unless a `permissions` block raises it,
+      # which this one does.
       - id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3
 

@@ -58,7 +58,12 @@ class BC(BaseAgent):
               log_interval: int = 0) -> dict:
         losses: deque = deque(maxlen=100)
         for it in range(n_iters):
-            batch = dataset.sample(batch_size)
+            # .to(self.device), as CQL, IQL, TD3BC and DiffusionPolicy all do.
+            # `device="auto"` puts the actor on a GPU when there is one, while
+            # TransitionDataset defaults to "cpu" and collect_expert_dataset
+            # never passes anything else -- so without this the documented way
+            # of using BC raises on the first batch of any machine with a GPU.
+            batch = dataset.sample(batch_size).to(self.device)
             dist = self.actor(batch.obs)
             if self.discrete:
                 loss = F.cross_entropy(dist.logits, batch.actions.long())
@@ -190,6 +195,17 @@ class GAIL:
         self.policy = PPO(self.wrapped, learning_rate=learning_rate, n_steps=n_steps,
                           hidden_sizes=hidden_sizes, device=device, seed=seed, **ppo_kwargs)
         self.rng = np.random.default_rng(seed)
+        self.seed = seed
+        # The policy rollouts below draw their starting states from this env,
+        # and an env owns an `np.random.default_rng()` built without a seed --
+        # `set_seed` cannot reach it, as its own docstring says. Without this
+        # line every iteration of `learn` starts from OS entropy, so `seed=`
+        # names nothing: three fresh processes at seed 0 returned 421.70,
+        # 496.20 and 385.10 on one machine. Seeding here is enough for all of
+        # them: `reset()` keeps the generator it was given, so the unseeded
+        # resets that follow draw from a seeded stream.
+        if seed is not None:
+            self.env.reset(seed=seed)
 
     def _collect_policy_transitions(self, n: int):
         obs_l, act_l = [], []
@@ -204,12 +220,22 @@ class GAIL:
         return np.asarray(obs_l, dtype=np.float32), np.asarray(act_l)
 
     def _update_discriminator(self, pol_obs, pol_act, epochs, batch_size):
+        # Drawn from this agent's own generator rather than left unseeded: the
+        # dataset is rebuilt every iteration and samples its minibatch indices
+        # from whatever generator it was given, so `TransitionDataset(...)`
+        # with no seed means `np.random.default_rng()` and OS entropy on every
+        # discriminator epoch of every iteration.
         pol = TransitionDataset(pol_obs, pol_act, np.zeros(len(pol_obs)), pol_obs,
-                                np.zeros(len(pol_obs)), device=str(self.device))
+                                np.zeros(len(pol_obs)), device=str(self.device),
+                                seed=int(self.rng.integers(2**32)))
         losses = []
         for _ in range(epochs):
-            e = self.expert.sample(batch_size)
-            p = pol.sample(batch_size)
+            # The expert dataset comes from the caller and is on whatever
+            # device they built it on, usually the CPU; `pol` is built on
+            # self.device just above. Both are moved, so the discriminator
+            # never has to care which of its two inputs came from where.
+            e = self.expert.sample(batch_size).to(self.device)
+            p = pol.sample(batch_size).to(self.device)
             e_logits = self.discriminator.logits(e.obs, e.actions)
             p_logits = self.discriminator.logits(p.obs, p.actions)
             loss = F.binary_cross_entropy_with_logits(e_logits, torch.ones_like(e_logits)) + \

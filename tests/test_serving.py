@@ -48,7 +48,19 @@ def test_onnx_export_matches_continuous_agent(tmp_path, quiet_logger):
 
 
 def test_torchscript_export_loads_and_runs(tmp_path, quiet_logger):
+    """The TorchScript path, where this PyTorch still has one.
+
+    Skipped rather than removed: the export works unchanged on every torch
+    before 2.16, and silently dropping the test would leave that half of the
+    users uncovered. `test_torchscript_export_says_what_to_use_instead` covers
+    the other half.
+    """
     import torch
+
+    from decisionrl.serving.export import HAS_TORCHSCRIPT
+
+    if not HAS_TORCHSCRIPT:
+        pytest.skip(f"torch {torch.__version__} removed torch.jit.trace (2.16)")
 
     agent = SAC(PointMass(), learning_starts=50, batch_size=16, seed=0, logger=quiet_logger)
     agent.learn(120)
@@ -56,6 +68,27 @@ def test_torchscript_export_loads_and_runs(tmp_path, quiet_logger):
     module = torch.jit.load(path)
     action = module(torch.zeros(1, 2)).detach().numpy()
     assert action.shape == (1, 2) and np.all(np.isfinite(action))
+
+
+def test_torchscript_export_says_what_to_use_instead(tmp_path, quiet_logger, monkeypatch):
+    """Where TorchScript is gone, say so and name the way out.
+
+    `torch>=1.13` has no upper bound, so CI installs whatever is current and
+    this is the half of that range users are on now. What it used to do was
+    raise `AttributeError: module 'torch.jit' has no attribute 'trace'` from
+    inside torch, which says nothing about what to do and which nobody saw for
+    six weeks, because CI last ran on the default branch on 17 November.
+
+    The flag is patched rather than the torch version, so this runs the same on
+    both sides of 2.16.
+    """
+    from decisionrl.serving import export as export_module
+
+    monkeypatch.setattr(export_module, "HAS_TORCHSCRIPT", False)
+
+    agent = SAC(PointMass(), learning_starts=50, batch_size=16, seed=0, logger=quiet_logger)
+    with pytest.raises(RuntimeError, match="export_onnx"):
+        export_module.export_torchscript(agent, str(tmp_path / "sac.ts"))
 
 
 def test_export_json_matches_agent(tmp_path, quiet_logger):

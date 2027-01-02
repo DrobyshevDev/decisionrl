@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `decisionrl.ope`: off-policy evaluation for contextual bandits. Estimate what a target
+  policy would earn from a log of `(context, action, propensity, reward)`, without deploying
+  it, using inverse propensity scoring, self-normalized IPS, the direct method, or doubly
+  robust. Includes `collect_bandit_log` and behaviour-policy helpers. Pure NumPy, no torch.
 - `NormalizeObservation` and `NormalizeReward` gained `set_training(bool)`. Called with
   `False` before evaluation, the observation wrapper freezes its running statistics (the
   policy sees observations normalized the way it was trained, not statistics that drift
@@ -15,6 +19,37 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the freeze semantics of Stable-Baselines3's `VecNormalize`.
 
 ### Fixed
+- `GRPO(seed=...)` was not reproducible either, and for the first of the same two
+  reasons: `_rollout_episode` resets the env once per episode and never with a seed, so
+  every episode started from OS entropy. `GRPO(seed=0)` returned 91.2 and then 94.7; it
+  now returns one number. Seeded once at the top of `learn`, as `off_policy`, `tabular`
+  and `sac_discrete` already do. An audit of the other algorithms found no third case:
+  every other training loop seeds its first reset, and the unseeded resets that follow
+  draw from a seeded stream.
+- `GAIL(seed=...)` was not reproducible. Two sources, both of them data rather than
+  weights, and both invisible to `set_seed` for the reason its own docstring gives: the
+  policy rollouts start from `self.env`, whose `np.random.default_rng()` is built without
+  a seed, and the policy dataset the discriminator trains against was rebuilt each
+  iteration as `TransitionDataset(...)` with no seed, so its minibatch indices came from
+  OS entropy on every discriminator epoch. Three fresh processes at seed 0 returned
+  421.70, 496.20 and 385.10; they now return one number. This is what made
+  `test_gail_imitates_expert` fail about one run in ten.
+- `export_torchscript` raised `AttributeError: module 'torch.jit' has no attribute 'trace'`
+  on PyTorch 2.16, which removed TorchScript tracing. `torch>=1.13` has no upper bound, so
+  CI installs whatever is current and this broke every pull request in the repository —
+  unnoticed for six weeks, because CI had not run on the default branch since 17 November.
+  The export now works unchanged wherever torch still has tracing and raises a message
+  naming `export_onnx` where it does not. ONNX is the primary path and is unaffected. The
+  bound is left open on purpose: capping torch would close the door on current PyTorch for
+  every user to keep one of two export formats.
+- `BC` and `GAIL` raised on any machine with a GPU. Both take `device="auto"`, which puts
+  the network on CUDA when there is one, while `TransitionDataset` defaults to `"cpu"` and
+  `collect_expert_dataset` never passes anything else — so the documented way of using them
+  failed on the first batch with "Expected all tensors to be on the same device". CQL, IQL,
+  TD3BC and DiffusionPolicy already moved each batch with `ReplayBatch.to(self.device)`,
+  whose docstring describes this exact case; `decisionrl.imitation` was the one place that
+  did not. Three tests in `test_imitation.py` failed on every GPU machine and passed on
+  every CI runner, because the runners have no GPU.
 - The on-policy rollout buffer shuffled its minibatches with the global NumPy RNG. Two
   on-policy agents seeded differently in the same process therefore drew from one shared
   shuffle stream and perturbed each other, and the buffer never held the per-instance RNG
